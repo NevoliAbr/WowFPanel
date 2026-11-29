@@ -1,0 +1,120 @@
+# 🐳 Guía de Docker — comandos del día a día
+
+Todos los comandos se ejecutan **dentro de esta carpeta** (donde está
+`docker-compose.yml`), en una terminal.
+
+> En Windows usa **PowerShell** o la terminal de **Docker Desktop**.
+> En Linux/Mac, cualquier terminal.
+
+---
+
+## Encender / construir
+
+```bash
+# Construye (si hace falta) y arranca en segundo plano
+docker compose up -d --build
+```
+
+- `-d` = en segundo plano (no ocupa la terminal).
+- `--build` = reconstruye si cambió el código. La 1ª vez es obligatorio.
+
+El sistema son **2 contenedores**:
+- `wow-forever-ah-monitor` → el panel web + el captador (puerto 8080).
+- `wow-forever-predictor` → la IA que calcula predicciones cada hora.
+
+---
+
+## Ver que está vivo
+
+```bash
+docker compose ps                 # estado de los contenedores
+docker compose logs -f ah-monitor # logs del panel/captador (Ctrl+C para salir)
+docker compose logs -f predictor  # logs de la IA
+```
+
+En los logs del panel verás líneas como `Snapshot OK: ...` cada hora: eso es que
+**está captando datos**.
+
+---
+
+## Apagar
+
+```bash
+docker compose stop        # para los contenedores (NO borra nada)
+docker compose down        # para y elimina los contenedores (los datos de ./data SIGUEN)
+```
+
+> ⚠️ `docker compose down -v` borraría volúmenes. **No uses `-v`** si no quieres perder nada.
+> (Aun así, aquí los datos viven en la carpeta `./data`, no en un volumen con nombre, así que
+> están a salvo mientras no borres esa carpeta.)
+
+---
+
+## Actualizar el código (si te pasan una versión nueva)
+
+1. Reemplaza la carpeta `src/` (y/o `predictor/`) por la nueva.
+2. Reconstruye:
+
+```bash
+docker compose up -d --build
+```
+
+Los datos de `./data` se conservan.
+
+---
+
+## ¿Dónde se guardan los datos? (importante)
+
+En el `docker-compose.yml`, estas líneas "montan" carpetas de tu disco dentro del contenedor:
+
+```yaml
+volumes:
+  - ./data:/app/data        # la base de datos SQLite (auctions.db)
+  - ./reportes:/app/reportes # los informes generados
+```
+
+Significa que **todo lo que capta vive en la carpeta `data/`** de tu disco, no dentro del
+contenedor. Por eso puedes borrar/recrear contenedores sin perder el histórico.
+
+**Copia de seguridad:** copia el archivo `data/auctions.db` a lugar seguro de vez en cuando.
+
+---
+
+## Que siga captando datos 24/7
+
+- Los contenedores tienen `restart: unless-stopped`: se reinician solos si se caen o si
+  reinicias el equipo (mientras Docker arranque con el sistema).
+- El equipo/servidor debe **permanecer encendido** para seguir captando. Si lo apagas,
+  deja de tomar fotos del mercado hasta que lo vuelvas a encender (el histórico no se pierde).
+- Para tenerlo siempre online sin depender de tu PC → móntalo en un servidor gratis
+  (ver `GUIA-DESPLIEGUE-GRATIS.md`: Oracle Always Free + DuckDNS + Caddy).
+
+---
+
+## Comandos útiles de mantenimiento
+
+```bash
+# Forzar un snapshot manual ahora mismo (sin esperar a la hora en punto)
+docker compose exec ah-monitor node dist/cli.js snapshot
+
+# Regenerar el informe general
+docker compose exec ah-monitor node dist/cli.js report
+
+# Ver el uso de recursos
+docker stats
+
+# Liberar espacio de imágenes viejas (opcional)
+docker image prune -f
+```
+
+---
+
+## Solución de problemas
+
+| Síntoma | Qué hacer |
+|---|---|
+| "Falta la variable de entorno obligatoria" | Crea el `.env` con las credenciales de Blizzard. |
+| "port is already allocated" | Cambia `"8080:8080"` por `"9090:8080"` en `docker-compose.yml`. |
+| El panel abre pero sin precios de materiales | Normal: los "commodities" (menas/tela/pescado) se publican por ventanas; se llenan en el próximo snapshot que caiga dentro de una ventana. |
+| La IA no da predicciones al principio | Normal: necesita varias horas de histórico. Mejora sola. |
+| Build falla por memoria | Usa una máquina con ≥1 GB de RAM (la VM gratis de Oracle sobra). |

@@ -1,0 +1,26 @@
+{
+  "name": "wow-forever-ah-monitor",
+  "version": "1.0.0",
+  "description": "Monitor de la casa de subastas de World of Warcraft: Forever",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "snapshot": "node dist/cli.js snapshot",
+    "report": "node dist/cli.js report",
+    "probe": "node dist/cli.js probe"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "dotenv": "^16.4.7",
+    "node-cron": "^3.0.3"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.10.5",
+    "@types/node-cron": "^3.0.11",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

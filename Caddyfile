@@ -1,0 +1,8 @@
+# Caddy saca y renueva el certificado HTTPS SOLO (Let's Encrypt), gratis.
+# Cambia la línea de abajo por TU subdominio de DuckDNS (o tu dominio).
+# Caddy llega al panel por la red interna de Docker (servicio "ah-monitor").
+
+TU-SUBDOMINIO.duckdns.org {
+    reverse_proxy ah-monitor:8080
+    encode gzip
+}

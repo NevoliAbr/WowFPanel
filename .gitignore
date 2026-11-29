@@ -1,0 +1,17 @@
+# Dependencias
+node_modules/
+dist/
+
+# Secretos
+.env
+
+# Datos y reportes generados (se conserva solo el LEEME de cada carpeta)
+data/*
+!data/LEEME.txt
+reportes/*
+!reportes/LEEME.txt
+
+# Logs y temporales
+*.log
+npm-debug.log*
+.DS_Store

@@ -1,0 +1,25 @@
+# Override de PRODUCCIÓN: añade Caddy delante para HTTPS automático (gratis).
+# Úsalo EN EL SERVIDOR (Oracle) junto al compose normal:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Requiere: un Caddyfile con TU subdominio (DuckDNS) apuntando a la IP pública
+# de la VM, y los puertos 80 y 443 abiertos en la Security List de Oracle.
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: wow-forever-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - ah-monitor
+
+volumes:
+  caddy_data:
+  caddy_config:

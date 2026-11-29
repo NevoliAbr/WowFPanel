@@ -1,0 +1,9 @@
+# No metas estas cosas dentro de la imagen de Docker (más ligera y segura).
+node_modules/
+dist/
+data/
+reportes/
+.env
+*.log
+.git/
+.DS_Store

@@ -1,0 +1,29 @@
+===========================================================
+  CARPETA DE DATOS  (aquí vive TODO lo que el monitor capta)
+===========================================================
+
+Esta carpeta es la memoria del monitor. Docker la monta dentro del
+contenedor y aquí se guarda, de forma permanente:
+
+  - auctions.db        -> la base de datos (precios, histórico, perfiles,
+                          ventas, favoritos). Es el archivo IMPORTANTE.
+  - auctions.db-wal     -> archivos temporales de la base (SQLite). Normales.
+  - auctions.db-shm
+
+Empieza VACÍA a propósito: en cuanto enciendas el monitor con Docker,
+empieza a captar datos solo y va llenando auctions.db cada hora.
+
+-----------------------------------------------------------
+COPIAS DE SEGURIDAD
+-----------------------------------------------------------
+Para respaldar, basta con copiar el archivo "auctions.db" a lugar seguro
+(con el monitor apagado, o incluyendo los -wal/-shm si está encendido).
+
+-----------------------------------------------------------
+¿QUIERES ARRANCAR CON HISTÓRICO YA HECHO? (opcional)
+-----------------------------------------------------------
+Si alguien te pasó un "auctions.db" con datos, cópialo AQUÍ dentro
+(reemplazando el que haya) ANTES de encender Docker. Si no, no hagas nada:
+el monitor crea uno nuevo y empieza a captar desde cero.
+
+NO borres esta carpeta. Si la borras, pierdes todo el histórico.

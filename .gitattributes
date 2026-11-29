@@ -1,0 +1,6 @@
+# Normaliza saltos de línea a LF en el repo (necesario para scripts .sh y Docker/Linux).
+* text=auto eol=lf
+*.sh  text eol=lf
+*.ts  text eol=lf
+*.py  text eol=lf
+*.yml text eol=lf

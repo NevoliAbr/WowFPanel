@@ -1,0 +1,29 @@
+services:
+  ah-monitor:
+    build: .
+    container_name: wow-forever-ah-monitor
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/app/data
+      - ./reportes:/app/reportes
+    # La base SQLite vive en el volumen ./data
+    environment:
+      - DB_PATH=/app/data/auctions.db
+      - REPORTS_DIR=/app/reportes
+
+  predictor:
+    build: ./predictor
+    container_name: wow-forever-predictor
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - DB_PATH=/app/data/auctions.db
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      - ah-monitor

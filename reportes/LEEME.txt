@@ -1,0 +1,9 @@
+===========================================================
+  CARPETA DE REPORTES (informes generados)
+===========================================================
+
+Aquí el monitor va dejando los informes HTML/Markdown/CSV que genera
+(resumen diario, etc.). Se crean solos; no tienes que tocar nada.
+
+Puedes borrar su contenido sin problema: se vuelven a generar.
+La carpeta debe seguir EXISTIENDO (no la borres entera).
