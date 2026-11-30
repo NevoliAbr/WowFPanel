@@ -9,7 +9,9 @@ suficiente, calcula:
   - accion sugerida (COMPRAR / VENDER / ESPERAR / ESTABLE),
   - confianza (0..1).
 
-Escribe todo en la tabla `predictions`. El reporte de Node la lee y la muestra.
+Escribe el estado actual en la tabla `predictions` (una fila por item, se
+sobrescribe). Ademas guarda CADA prediccion en `predictions_log` (historico
+append-only) y, cuando llega el precio real, la califica para medir el acierto.
 
 Modelos (se eligen segun cuanta historia haya):
   - >=24 puntos: Gradient Boosting sobre rezagos + hora (ML).
@@ -71,6 +73,79 @@ def ensure_table(con: sqlite3.Connection) -> None:
         except Exception:
             pass
     con.commit()
+
+
+def ensure_log_table(con: sqlite3.Connection) -> None:
+    """Historico append-only: cada prediccion queda guardada para compararla
+    luego con el precio real y medir que tan bien acierta cada modelo."""
+    con.execute(
+        """
+        CREATE TABLE IF NOT EXISTS predictions_log(
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            item_id       INTEGER,
+            generated_at  TEXT,
+            base_hour     TEXT,
+            target_hour   TEXT,
+            faccion       TEXT,
+            model         TEXT,
+            confidence    REAL,
+            last_median   INTEGER,
+            pred_median   INTEGER,
+            actual_median INTEGER,
+            abs_error     REAL,
+            pct_error     REAL,
+            scored_at     TEXT,
+            UNIQUE(item_id, target_hour, model)
+        )
+        """
+    )
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS idx_predlog_pending "
+        "ON predictions_log(actual_median, target_hour)"
+    )
+    con.commit()
+
+
+def next_hour_str(hour_str: str) -> str:
+    """'2026-11-29T14' -> '2026-11-29T15' (se predice la hora siguiente)."""
+    dt = datetime.strptime(hour_str[:13], "%Y-%m-%dT%H").replace(tzinfo=timezone.utc)
+    return (dt + timedelta(hours=1)).strftime("%Y-%m-%dT%H")
+
+
+def score_pending(con: sqlite3.Connection, actual: dict) -> int:
+    """Rellena el precio real de las predicciones cuya hora objetivo ya llego
+    y calcula el error. Devuelve cuantas califico."""
+    cur = con.execute(
+        "SELECT id, item_id, target_hour, pred_median "
+        "FROM predictions_log WHERE actual_median IS NULL"
+    )
+    now = datetime.now(timezone.utc).isoformat()
+    updates = []
+    for id_, item_id, target_hour, pred in cur.fetchall():
+        real = actual.get((int(item_id), str(target_hour)[:13]))
+        if real is None or real <= 0:
+            continue
+        err = abs(real - pred)
+        pct = round(err / real * 100.0, 2)
+        updates.append((int(real), round(err, 2), pct, now, id_))
+    if updates:
+        con.executemany(
+            "UPDATE predictions_log SET actual_median=?, abs_error=?, "
+            "pct_error=?, scored_at=? WHERE id=?",
+            updates,
+        )
+        con.commit()
+    return len(updates)
+
+
+def accuracy_summary(con: sqlite3.Connection) -> None:
+    """Deja en el log el MAPE (error % medio) por modelo, para comparar."""
+    rows = con.execute(
+        "SELECT model, COUNT(*), AVG(pct_error) "
+        "FROM predictions_log WHERE actual_median IS NOT NULL GROUP BY model"
+    ).fetchall()
+    for model, cnt, mape in rows:
+        log(f"Precision {model}: n={cnt} MAPE={(mape or 0):.1f}%")
 
 
 def load(con: sqlite3.Connection) -> pd.DataFrame:
@@ -153,14 +228,24 @@ def decide_action(last_min, last_median, pred, trend_pct_day) -> str:
 def run_once() -> None:
     con = connect()
     ensure_table(con)
+    ensure_log_table(con)
     df = load(con)
     if df.empty:
         log("Sin datos de snapshots todavia.")
         con.close()
         return
 
+    # Mapa (item, hora) -> precio real, para calificar predicciones pasadas.
+    actual = {}
+    for r in df[["item_id", "snapshot_hour", "median_unit"]].itertuples(index=False):
+        m = r.median_unit
+        if m is not None and m == m and m > 0:   # m==m descarta NaN
+            actual[(int(r.item_id), str(r.snapshot_hour)[:13])] = float(m)
+    scored = score_pending(con, actual)
+
     now = datetime.now(timezone.utc).isoformat()
     rows = []
+    log_rows = []
     for item_id, g in df.groupby("item_id"):
         g = g.sort_values("snapshot_hour")
         med = g["median_unit"].astype(float)
@@ -170,6 +255,8 @@ def run_once() -> None:
             continue
         y = med.values
         hours = g.loc[med.index, "snapshot_hour"].str.slice(11, 13).astype(int).values
+        base_hour = str(g.loc[med.index, "snapshot_hour"].values[-1])[:13]
+        target_hour = next_hour_str(base_hour)
 
         last = float(y[-1])
         pred_raw, slope, conf = linear_forecast(y)
@@ -221,6 +308,12 @@ def run_once() -> None:
                 round(float(conf), 3), model, anomaly, float(anomaly_score),
             )
         )
+        log_rows.append(
+            (
+                int(item_id), now, base_hour, target_hour, FACCION, model,
+                round(float(conf), 3), last_median, int(pred),
+            )
+        )
 
     if rows:
         con.executemany(
@@ -241,9 +334,23 @@ def run_once() -> None:
             rows,
         )
         con.commit()
+    if log_rows:
+        con.executemany(
+            """
+            INSERT OR IGNORE INTO predictions_log
+              (item_id, generated_at, base_hour, target_hour, faccion, model,
+               confidence, last_median, pred_median)
+            VALUES (?,?,?,?,?,?,?,?,?)
+            """,
+            log_rows,
+        )
+        con.commit()
     ml = sum(1 for r in rows if r[11] == "ml-gboost")
     anom = sum(1 for r in rows if r[12])
     log(f"Predicciones generadas: {len(rows)} items (ML={ml}, lineal={len(rows)-ml}, anomalias={anom}).")
+    if scored:
+        log(f"Calificadas {scored} predicciones pasadas con su precio real.")
+    accuracy_summary(con)
     con.close()
 
 

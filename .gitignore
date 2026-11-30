@@ -15,3 +15,7 @@ reportes/*
 *.log
 npm-debug.log*
 .DS_Store
+
+# Python
+__pycache__/
+*.pyc
