@@ -103,6 +103,10 @@ def ensure_log_table(con: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_predlog_pending "
         "ON predictions_log(actual_median, target_hour)"
     )
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS idx_predlog_item "
+        "ON predictions_log(item_id, model)"
+    )
     con.commit()
 
 
@@ -225,6 +229,36 @@ def decide_action(last_min, last_median, pred, trend_pct_day) -> str:
     return "ESTABLE"
 
 
+def finalize_pred(last: float, pred_raw: float, conf: float) -> float:
+    """Amortigua el pronostico con la confianza (con poca confianza ~ ultimo valor)
+    y lo acota a [0.3x, 3x] del ultimo valor para que no colapse ni se dispare."""
+    w = max(0.0, min(1.0, conf))
+    pred = last + (pred_raw - last) * w
+    pred = max(last * 0.3, min(last * 3.0, pred))
+    return max(0.0, pred)
+
+
+def choose_model(item_id: int, cands: list, mape_hist: dict, min_scored: int = 3):
+    """Elige el candidato (model, pred, conf) con MENOR MAPE historico para este item.
+    Solo compara modelos con >=min_scored predicciones ya calificadas; si todavia no
+    hay evidencia, usa ml-gboost cuando existe (el comportamiento de antes). Asi el
+    sistema se 'reajusta solo' por item a medida que acumula aciertos reales."""
+    usable = []
+    for (m, _p, _c) in cands:
+        v = mape_hist.get((item_id, m))
+        if v and v[1] >= min_scored and v[0] is not None:
+            usable.append((m, v[0]))
+    if usable:
+        bestm = min(usable, key=lambda t: t[1])[0]
+    else:
+        names = [c[0] for c in cands]
+        bestm = "ml-gboost" if "ml-gboost" in names else cands[0][0]
+    for c in cands:
+        if c[0] == bestm:
+            return c
+    return cands[-1]
+
+
 def run_once() -> None:
     con = connect()
     ensure_table(con)
@@ -243,9 +277,25 @@ def run_once() -> None:
             actual[(int(r.item_id), str(r.snapshot_hour)[:13])] = float(m)
     scored = score_pending(con, actual)
 
+    # Poda: no dejar crecer el historico sin limite (se guarda 1 fila por modelo/hora).
+    prune_cut = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%dT%H")
+    con.execute("DELETE FROM predictions_log WHERE target_hour < ?", (prune_cut,))
+    con.commit()
+
+    # MAPE historico por (item, modelo) en los ultimos 10 dias, para elegir el mejor.
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=10)).strftime("%Y-%m-%dT%H")
+    mape_hist = {}
+    for iid, mdl, mp, cnt in con.execute(
+        "SELECT item_id, model, AVG(pct_error), COUNT(*) FROM predictions_log "
+        "WHERE actual_median IS NOT NULL AND target_hour >= ? GROUP BY item_id, model",
+        (cutoff,),
+    ):
+        mape_hist[(int(iid), mdl)] = (mp, cnt)
+
     now = datetime.now(timezone.utc).isoformat()
     rows = []
     log_rows = []
+    chosen = {}
     for item_id, g in df.groupby("item_id"):
         g = g.sort_values("snapshot_hour")
         med = g["median_unit"].astype(float)
@@ -259,19 +309,19 @@ def run_once() -> None:
         target_hour = next_hour_str(base_hour)
 
         last = float(y[-1])
-        pred_raw, slope, conf = linear_forecast(y)
-        model = "tendencia-lineal"
+        # Candidatos: siempre tendencia lineal; ademas ML si hay >=24 puntos.
+        cands = []  # (model, pred_final, conf)
+        pred_lin, _slope, conf_lin = linear_forecast(y)
+        cands.append(("tendencia-lineal", finalize_pred(last, pred_lin, conf_lin), conf_lin))
         if n >= ML_POINTS:
             r = ml_forecast(y, hours)
             if r is not None:
-                pred_raw, conf, model = r
+                pred_ml, conf_ml, _ = r
+                cands.append(("ml-gboost", finalize_pred(last, pred_ml, conf_ml), conf_ml))
 
-        # Amortiguar el pronostico con la confianza: con pocos datos, pred ~ ultimo valor.
-        w = max(0.0, min(1.0, conf))
-        pred = last + (pred_raw - last) * w
-        # Limites de cordura para no colapsar a 0 ni dispararse.
-        pred = max(last * 0.3, min(last * 3.0, pred))
-        pred = max(0.0, pred)
+        # Modelo activo = el de menor MAPE historico para este item (si hay evidencia).
+        model, pred, conf = choose_model(int(item_id), cands, mape_hist)
+        chosen[model] = chosen.get(model, 0) + 1
 
         mean = float(y.mean()) or 1.0
         vol = float(y.std()) / mean
@@ -308,12 +358,15 @@ def run_once() -> None:
                 round(float(conf), 3), model, anomaly, float(anomaly_score),
             )
         )
-        log_rows.append(
-            (
-                int(item_id), now, base_hour, target_hour, FACCION, model,
-                round(float(conf), 3), last_median, int(pred),
+        # Registrar TODOS los candidatos: asi cada modelo acumula su propio error
+        # y se puede comparar cual acierta mas (base del auto-ajuste).
+        for cm, cpred, cconf in cands:
+            log_rows.append(
+                (
+                    int(item_id), now, base_hour, target_hour, FACCION, cm,
+                    round(float(cconf), 3), last_median, int(cpred),
+                )
             )
-        )
 
     if rows:
         con.executemany(
@@ -348,15 +401,18 @@ def run_once() -> None:
     ml = sum(1 for r in rows if r[11] == "ml-gboost")
     anom = sum(1 for r in rows if r[12])
     log(f"Predicciones generadas: {len(rows)} items (ML={ml}, lineal={len(rows)-ml}, anomalias={anom}).")
+    if chosen:
+        log("Modelo activo por item: " + ", ".join(f"{k}={v}" for k, v in chosen.items()))
     if scored:
         log(f"Calificadas {scored} predicciones pasadas con su precio real.")
     accuracy_summary(con)
-    # Volcar el WAL al .db principal: en bind-mounts de Docker Desktop (Windows)
-    # los frames del -wal no siempre persisten al host; el checkpoint los consolida.
+    # Un checkpoint PASSIVE suave consolida lo escrito sin truncar el -wal (lo que
+    # estresa los bind-mounts de Docker Desktop en Windows). SQLite ademas tiene
+    # auto-checkpoint, asi que esto es solo una ayuda, nunca forzamos TRUNCATE.
     try:
-        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    except Exception as e:  # noqa
-        log(f"Checkpoint fallo (no critico): {e}")
+        con.execute("PRAGMA wal_checkpoint(PASSIVE)")
+    except Exception:
+        pass
     con.close()
 
 

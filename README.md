@@ -18,7 +18,10 @@ de chollos.
 - 🌐 **Panel web** en `http://localhost:8080` con pestañas:
   **⚔️ Resumen · 💎 Chollos · 💱 Arbitraje · 📜 Plan · 💹 Ventas · 🧾 Mis ventas · ⭐ Favoritos · 🔎 Buscador**.
 - 🤖 **IA (servicio aparte en Python):** predicciones (COMPRAR/VENDER/ESPERAR) y anomalías
-  (CHOLLO/PICO) con Gradient Boosting cuando hay histórico suficiente.
+  (CHOLLO/PICO) con Gradient Boosting cuando hay histórico suficiente. **Se auto-ajusta:**
+  guarda cada predicción en `predictions_log`, la califica contra el precio real y por cada
+  ítem usa el modelo que mejor acierta (menor MAPE). El panel muestra el acierto; también se
+  consulta por terminal (ver **[`GUIA-DOCKER.md`](GUIA-DOCKER.md)** → "Ver el acierto").
 - 💱 **Arbitraje** entre la casa de tu facción y la neutral (Aguasnegras), con la comisión
   real descontada (5 % facción / 15 % neutral).
 - 👤 **Perfiles de personaje** (clase + nivel + profesiones) que generan un plan de venta a

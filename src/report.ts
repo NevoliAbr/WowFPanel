@@ -1,6 +1,6 @@
 import { config } from "./config.js";
 import { log } from "./logger.js";
-import { db, getItemName, getNamedItemIds, upsertItem, recordReportRun, getTopPredictions, getAnomalies, getSeries, getExternalPricesMap, type Prediction } from "./db.js";
+import { db, getItemName, getNamedItemIds, upsertItem, recordReportRun, getTopPredictions, getAnomalies, getModelAccuracy, getSeries, getExternalPricesMap, type Prediction, type ModelAccuracy } from "./db.js";
 import { getItem } from "./blizzard.js";
 import { sparklineSvg } from "./viz.js";
 import { moneyRangeHtml, MONEY_CSS, MONEY_JS } from "./money.js";
@@ -240,6 +240,7 @@ export async function generateReport(
   // Predicciones (IA) — las genera el servicio Python.
   const preds = getTopPredictions(20);
   const anomalies = getAnomalies(12);
+  const modelAcc = getModelAccuracy(); // acierto de cada modelo (predictions_log)
 
   // Precios externos (timesaver) para el modo "combinado".
   const extMap = getExternalPricesMap(config.region);
@@ -282,6 +283,7 @@ export async function generateReport(
     snapshots: new Set(rows.map((r) => r.snapshot_hour)).size,
     preds,
     anomalies,
+    modelAcc,
     extList,
   };
 
@@ -319,6 +321,7 @@ function buildMarkdown(
     snapshots: number;
     preds: Prediction[];
     anomalies: Prediction[];
+    modelAcc: ModelAccuracy[];
     extList: { item_id: number; median: number | null; c7: number | null; c30: number | null }[];
   }
 ): string {
@@ -493,6 +496,7 @@ function buildHtml(
     snapshots: number;
     preds: Prediction[];
     anomalies: Prediction[];
+    modelAcc: ModelAccuracy[];
     extList: { item_id: number; median: number | null; c7: number | null; c30: number | null }[];
   }
 ): string {
@@ -546,6 +550,31 @@ function buildHtml(
         )
         .join("")
     : `<tr><td colspan="5" class="empty">Sin anomalías detectadas todavía (se necesita más historial).</td></tr>`;
+
+  const modelLabel = (m: string) =>
+    m === "ml-gboost" ? "Gradient Boosting" : m === "tendencia-lineal" ? "Tendencia lineal" : m;
+  const accCard = !d.modelAcc.length
+    ? `<section>
+    <h2>🎯 Acierto del modelo (IA)</h2>
+    <div class="card"><div class="empty">Aún recopilando: el acierto aparece cuando el predictor ha comparado sus predicciones con el precio real (tras 1–2 horas; fiable en ~1 día).</div></div>
+  </section>`
+    : `<section>
+    <h2>🎯 Acierto del modelo (IA)</h2>
+    <div class="card"><table>
+      <thead><tr><th>Modelo</th><th>Error medio (MAPE)</th><th>Aciertos ≤10%</th><th>Calificadas</th></tr></thead>
+      <tbody>${d.modelAcc
+        .map(
+          (a, i) => `<tr>
+      <td class="item">${i === 0 ? "🏆 " : ""}${escapeHtml(modelLabel(a.model))}</td>
+      <td class="num"><b>${a.mape}%</b></td>
+      <td class="num">${a.within10}%</td>
+      <td class="num">${a.n.toLocaleString("es-MX")}</td>
+    </tr>`
+        )
+        .join("")}</tbody>
+    </table></div>
+    <div class="note">Compara cada predicción con el precio real de la hora siguiente (últimos 14 días). <b>MAPE</b> = error porcentual medio (más bajo = mejor); <b>Aciertos ≤10%</b> = % de predicciones que cayeron a menos del 10% del precio real. 🏆 = el que mejor acierta. La IA ya elige <b>por ítem</b> el modelo con menor error, así que esto mejora solo.</div>
+  </section>`;
 
   const topRows = d.top
     .map(
@@ -788,6 +817,8 @@ function buildHtml(
     </table></div>
     <div class="note">Detecta precios fuera de lo normal comparando con el historial del ítem: <b class="a-buy action">CHOLLO</b> = cómpralo barato para revender; <b class="a-sell action">PICO</b> = buen momento para vender.</div>
   </section>
+
+  ${accCard}
 
   <section>
     <h2>🔮 Predicciones (IA)</h2>

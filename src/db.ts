@@ -621,6 +621,34 @@ function predictionsTableHasRows(): boolean {
   return r.c > 0;
 }
 
+export interface ModelAccuracy {
+  model: string;
+  n: number; // predicciones ya calificadas (con precio real)
+  mape: number; // error porcentual medio (menor = mejor)
+  within10: number; // % de predicciones con error <= 10%
+}
+
+/** Acierto de cada modelo de IA leyendo el histórico calificado (`predictions_log`). */
+export function getModelAccuracy(days = 14): ModelAccuracy[] {
+  try {
+    const cutoff = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 13);
+    return db
+      .prepare(
+        `SELECT model,
+                COUNT(*) AS n,
+                ROUND(AVG(pct_error), 1) AS mape,
+                ROUND(100.0 * AVG(CASE WHEN pct_error <= 10 THEN 1 ELSE 0 END), 0) AS within10
+           FROM predictions_log
+          WHERE actual_median IS NOT NULL AND target_hour >= ?
+          GROUP BY model
+          ORDER BY mape ASC`
+      )
+      .all(cutoff) as ModelAccuracy[];
+  } catch {
+    return []; // tabla aún no existe (predictor viejo) o sin datos calificados
+  }
+}
+
 export function getPredictionsMap(): Map<number, Prediction> {
   const m = new Map<number, Prediction>();
   if (!predictionsTableHasRows()) return m;
