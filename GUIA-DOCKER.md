@@ -115,22 +115,33 @@ Cada hora, el predictor guarda **cada predicción** en la tabla `predictions_log
 cuando llega el precio real de esa hora, la **califica** (calcula el error). Así se
 puede comparar con datos reales qué modelo acierta más.
 
-Dentro de unos días, con histórico acumulado, para ver el acierto:
+**La forma más fácil (siempre funciona):** el resumen de acierto sale solo en los
+logs del predictor cada hora. Busca las líneas `Precision`:
 
 ```bash
-docker compose exec ah-monitor sqlite3 /app/data/auctions.db \
- "SELECT model, COUNT(*) n, ROUND(AVG(pct_error),1) mape FROM predictions_log WHERE actual_median IS NOT NULL GROUP BY model;"
+docker compose logs predictor | grep Precision
+# -> Precision ml-gboost: n=1234 MAPE=7.8%
+#    Precision tendencia-lineal: n=56 MAPE=15.2%
 ```
 
-- `n` = cuántas predicciones ya tienen precio real para comparar.
-- `mape` = error porcentual medio (cuanto **más bajo**, mejor acierta ese modelo).
+**Consulta a medida (más detalle).** La imagen **no trae `sqlite3`**, pero el
+contenedor del predictor trae Python, que lee la misma base:
+
+```bash
+docker compose exec predictor python -c "import sqlite3;c=sqlite3.connect('/app/data/auctions.db');[print(r) for r in c.execute('SELECT model,COUNT(*),ROUND(AVG(pct_error),1) FROM predictions_log WHERE actual_median IS NOT NULL GROUP BY model')]"
+```
+
+- `n` (2ª columna) = cuántas predicciones ya tienen precio real para comparar.
+- `MAPE` = error porcentual medio (cuanto **más bajo**, mejor acierta ese modelo).
+
+> ⚠️ En **Windows (Docker Desktop)** la consulta a medida puede dar
+> `unable to open database file` (choca con la conexión del contenedor que ya
+> corre). Ahí usa el método de los **logs** de arriba. En el servidor Linux
+> (Oracle) la consulta Python funciona sin problema.
 
 Con ese MAPE ya se puede decidir **con evidencia** si tocar `max_depth`,
 `learning_rate`, subir `lags`, o cambiar la "confianza" a una validación honesta
 (ahora usa el score de entrenamiento, que es optimista).
-
-> El resumen también sale solo en los logs del predictor cada hora
-> (`docker compose logs -f predictor` → líneas `Precision <modelo>: n=... MAPE=...%`).
 
 ---
 

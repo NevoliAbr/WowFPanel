@@ -351,6 +351,12 @@ def run_once() -> None:
     if scored:
         log(f"Calificadas {scored} predicciones pasadas con su precio real.")
     accuracy_summary(con)
+    # Volcar el WAL al .db principal: en bind-mounts de Docker Desktop (Windows)
+    # los frames del -wal no siempre persisten al host; el checkpoint los consolida.
+    try:
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    except Exception as e:  # noqa
+        log(f"Checkpoint fallo (no critico): {e}")
     con.close()
 
 
