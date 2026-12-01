@@ -42,7 +42,7 @@ def log(msg: str) -> None:
 def connect() -> sqlite3.Connection:
     con = sqlite3.connect(DB_PATH, timeout=15)
     con.execute("PRAGMA busy_timeout=8000")
-    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA journal_mode=DELETE")  # igual que ah-monitor: sin WAL/-shm sobre el mount de Windows
     return con
 
 
@@ -406,13 +406,8 @@ def run_once() -> None:
     if scored:
         log(f"Calificadas {scored} predicciones pasadas con su precio real.")
     accuracy_summary(con)
-    # Un checkpoint PASSIVE suave consolida lo escrito sin truncar el -wal (lo que
-    # estresa los bind-mounts de Docker Desktop en Windows). SQLite ademas tiene
-    # auto-checkpoint, asi que esto es solo una ayuda, nunca forzamos TRUNCATE.
-    try:
-        con.execute("PRAGMA wal_checkpoint(PASSIVE)")
-    except Exception:
-        pass
+    # Modo DELETE (sin WAL): no hay -wal/-shm que consolidar. El commit ya dejo
+    # todo en el archivo; solo cerramos la conexion.
     con.close()
 
 

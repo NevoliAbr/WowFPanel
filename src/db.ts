@@ -7,7 +7,10 @@ import { dirname } from "node:path";
 mkdirSync(dirname(config.dbPath), { recursive: true });
 
 export const db = new Database(config.dbPath);
-db.pragma("journal_mode = WAL");
+// DELETE (rollback journal), no WAL: sin -shm compartido, un 2º proceso (predictor)
+// abre la BD sobre el bind-mount de Docker Desktop en Windows sin SQLITE_CANTOPEN,
+// y desaparece el riesgo de corrupcion de WAL sobre FUSE. Carga 1 escritor/hora: sobra.
+db.pragma("journal_mode = DELETE");
 db.pragma("busy_timeout = 8000");
 
 db.exec(`
