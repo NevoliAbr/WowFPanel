@@ -32,6 +32,12 @@ CREATE INDEX IF NOT EXISTS idx_snap_item ON snapshots(item_id);
 CREATE INDEX IF NOT EXISTS idx_snap_day  ON snapshots(substr(snapshot_hour,1,10));
 CREATE UNIQUE INDEX IF NOT EXISTS idx_snap_uniq
   ON snapshots(snapshot_hour, faccion, item_id);
+-- Cubre "último snapshot de un ítem en mi facción" (marketFor en crafting/arbitraje/etc.):
+-- seek por item_id+faccion y recorre snapshot_hour ya ordenado, sin B-TREE temporal.
+-- Sin esto el planificador elige idx_snap_day (un día entero ~350k filas) y la vista de
+-- Crafteo tarda minutos / cuelga el event loop. Ver crafting.ts marketFor().
+CREATE INDEX IF NOT EXISTS idx_snap_item_fac_hour
+  ON snapshots(item_id, faccion, snapshot_hour);
 
 CREATE TABLE IF NOT EXISTS items (
   item_id      INTEGER PRIMARY KEY,
