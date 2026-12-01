@@ -9,6 +9,7 @@ import { generateVentasReport } from "./ventas.js";
 import { generateBuscadorReport } from "./buscar.js";
 import { generateChollosReport } from "./chollos.js";
 import { generateArbitrajeReport } from "./arbitraje.js";
+import { generateCraftingReport } from "./crafting.js";
 import { importExternal } from "./importar.js";
 import { getMySales, insertMySale, deleteMySale, searchItemsByName, MySale,
   listProfilesDb, upsertProfileDb, deleteProfileDb, getProfileDb, type ProfessionSel,
@@ -275,6 +276,7 @@ async function handleView(req: http.IncomingMessage, res: http.ServerResponse, k
   if (kind === "general") file = (await generateReport(date)).htmlPath;
   else if (kind === "chollos") file = (await generateChollosReport(date)).htmlPath;
   else if (kind === "arbitraje") file = (await generateArbitrajeReport(date)).htmlPath;
+  else if (kind === "crafting") file = (await generateCraftingReport(date, uid)).htmlPath;
   else if (kind === "favoritos") file = (await generateFavoritesReport(date, uid)).htmlPath;
   else if (kind === "plan") file = (await generatePersonalReport(date, profile || "mago", uid)).htmlPath;
   else if (kind === "ventas") file = (await generateVentasReport(date, loggedIn)).htmlPath;
@@ -314,6 +316,7 @@ export function startServer(): void {
       if (url.pathname === "/view/general") return void (await handleView(req, res, "general"));
       if (url.pathname === "/view/chollos") return void (await handleView(req, res, "chollos"));
       if (url.pathname === "/view/arbitraje") return void (await handleView(req, res, "arbitraje"));
+      if (url.pathname === "/view/crafting") return void (await handleView(req, res, "crafting"));
       if (url.pathname === "/view/favoritos") return void (await handleView(req, res, "favoritos"));
       if (url.pathname === "/view/ventas") return void (await handleView(req, res, "ventas"));
       if (url.pathname === "/view/buscar") return void (await handleView(req, res, "buscar"));
@@ -425,6 +428,7 @@ function dashboardHtml(user: User | null): string {
       <div class="tab active" data-v="general" onclick="go('general')">⚔️ Resumen</div>
       <div class="tab ownerOnly" data-v="chollos" onclick="go('chollos')">💎 Chollos</div>
       <div class="tab ownerOnly" data-v="arbitraje" onclick="go('arbitraje')">💱 Arbitraje</div>
+      <div class="tab ownerOnly" data-v="crafting" onclick="go('crafting')">🛠️ Crafteo</div>
       <div class="tab ownerOnly" data-v="plan" onclick="go('plan')">📜 Plan</div>
       <div class="tab ownerOnly" data-v="ventas" onclick="go('ventas')">💹 Ventas</div>
       <div class="tab ownerOnly" data-v="misventas" onclick="go('misventas')">🧾 Mis ventas</div>
@@ -449,6 +453,7 @@ function dashboardHtml(user: User | null): string {
     <iframe id="fGeneral" class="active"></iframe>
     <iframe id="fChollos"></iframe>
     <iframe id="fArbitraje"></iframe>
+    <iframe id="fCrafting"></iframe>
     <iframe id="fPlan"></iframe>
     <iframe id="fVentas"></iframe>
     <iframe id="fMisventas"></iframe>
@@ -496,6 +501,7 @@ function dashboardHtml(user: User | null): string {
     general: "/view/general",
     chollos: "/view/chollos",
     arbitraje: "/view/arbitraje",
+    crafting: "/view/crafting",
     plan: function(){ return "/view/plan/" + prof; },
     ventas: "/view/ventas",
     misventas: "/view/ventas#mis",
@@ -506,7 +512,7 @@ function dashboardHtml(user: User | null): string {
   function srcOf(v){ return (typeof srcs[v]==="function") ? srcs[v]() : srcs[v]; }
   function ensureLoaded(v, force){
     var f = frameOf(v);
-    if(force || !loaded[v] || v==="plan" || v==="chollos" || v==="arbitraje" || v==="favoritos"){ document.getElementById("hint").style.display="flex"; f.src = srcOf(v); loaded[v]=true; f.onload=function(){ document.getElementById("hint").style.display="none"; stamp(); }; }
+    if(force || !loaded[v] || v==="plan" || v==="chollos" || v==="arbitraje" || v==="crafting" || v==="favoritos"){ document.getElementById("hint").style.display="flex"; f.src = srcOf(v); loaded[v]=true; f.onload=function(){ document.getElementById("hint").style.display="none"; stamp(); }; }
   }
   function go(v){
     cur = v;
