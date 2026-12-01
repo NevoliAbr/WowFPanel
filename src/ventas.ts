@@ -384,7 +384,14 @@ function buildHtml(date: string, sold: SoldRow[], canWrite: boolean): string {
       var qty = 1;
       var qm = rest.match(/x\\s*(\\d+)/i);
       if(qm) qty = parseInt(qm[1],10);
-      var name = rest.split(/x\\s*\\d+/i)[0].replace(/[^0-9A-Za-zÁÉÍÓÚáéíóúÑñ'\\s-]/g,"").trim();
+      // El nombre termina en la cantidad (xNN) o en la cola "Cantidad recibida…".
+      var name = rest.split(/x\\s*\\d+|cantidad|recibida/i)[0]
+                     .replace(/[^0-9A-Za-zÁÉÍÓÚáéíóúÑñ'\\s-]/g,"").replace(/\\s+/g," ").trim();
+      // El OCR lee el icono del ítem como 1-3 letras/dígitos basura al principio
+      // ("AB Paño", "w Barra", "7 Modulador"): si hay un token corto seguido de una
+      // palabra de verdad (>=4 letras) lo quitamos. Y números sueltos al final.
+      name = name.replace(/^[0-9A-Za-zÁÉÍÓÚáéíóúÑñ]{1,3}\\s+(?=[A-Za-zÁÉÍÓÚáéíóúÑñ]{4,})/,"");
+      name = name.replace(/[\\s-]*\\b\\d+\\s*$/,"").trim();
       var after = (ln.split(/recibida/i)[1] || ln);
       var nums = (after.match(/\\d+/g) || []).map(Number);
       // WoW muestra oro·plata·cobre de izq. a der. pero OMITE las monedas en 0
@@ -402,6 +409,10 @@ function buildHtml(date: string, sold: SoldRow[], canWrite: boolean): string {
       // de más a la derecha (61 -> 619); lo quitamos. El oro es libre, no se toca.
       while(p>=100) p=Math.floor(p/10);
       while(c>=100) c=Math.floor(c/10);
+      // Tope de cordura del oro: el OCR a veces pega la cola numérica y crea
+      // importes imposibles (148 oro por un paño). Si sale desorbitado lo dejamos
+      // en 0 para que salte a la vista y lo corrijas en la tabla antes de guardar.
+      if(g>200) g=0;
       if(name) out.push({ name:name, qty:qty, g:g, p:p, c:c });
     }
     return out;

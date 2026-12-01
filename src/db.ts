@@ -731,6 +731,19 @@ export interface MySaleInput {
 const normName = (s: string) =>
   s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 
+// Limpia los restos que deja el OCR en el nombre del ítem al registrar una venta:
+// la cola "Cantidad recibida…", el prefijo corto del icono ("AB Paño", "w Barra",
+// "7 Modulador") y un número suelto al final. Así el nombre empareja con item_id
+// aunque el cliente no lo haya limpiado. Defensa en servidor del bug del OCR.
+export function cleanSaleName(raw: string): string {
+  const orig = (raw || "").trim();
+  let s = orig.split(/\s*(?:cantidad|recibida)/i)[0];
+  s = s.replace(/[^0-9A-Za-zÁÉÍÓÚáéíóúÑñ'\s-]/g, " ").replace(/\s+/g, " ").trim();
+  s = s.replace(/^[0-9A-Za-zÁÉÍÓÚáéíóúÑñ]{1,3}\s+(?=[A-Za-zÁÉÍÓÚáéíóúÑñ]{4,})/, "");
+  s = s.replace(/[\s-]*\b\d+\s*$/, "").trim();
+  return s || orig;
+}
+
 export function findItemIdByName(name: string): number | null {
   const target = normName(name);
   if (!target) return null;
@@ -802,7 +815,8 @@ const insertMySaleStmt = db.prepare(`
 `);
 
 export function insertMySale(userId: string, inp: MySaleInput): MySale {
-  const item_id = inp.item_id ?? findItemIdByName(inp.item_name);
+  const item_name = cleanSaleName(inp.item_name);
+  const item_id = inp.item_id ?? findItemIdByName(item_name);
   const quantity = Math.max(1, Math.round(inp.quantity));
   const total_copper = Math.max(0, Math.round(inp.total_copper));
   const unit_copper = Math.round(total_copper / quantity);
@@ -811,7 +825,7 @@ export function insertMySale(userId: string, inp: MySaleInput): MySale {
     user_id: userId,
     sold_at: inp.sold_at,
     item_id: item_id ?? null,
-    item_name: inp.item_name,
+    item_name,
     faccion: config.faccion,
     quantity,
     total_copper,
