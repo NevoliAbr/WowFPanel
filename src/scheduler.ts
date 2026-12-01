@@ -4,12 +4,15 @@ import { log } from "./logger.js";
 import { runSnapshot } from "./snapshot.js";
 import { generateReport } from "./report.js";
 import { checkAlerts } from "./alerts.js";
+import { runBackup, backupIfMissingToday } from "./backup.js";
 
 export function startScheduler(): void {
   if (!cron.validate(config.snapshotCron))
     throw new Error(`SNAPSHOT_CRON invalido: ${config.snapshotCron}`);
   if (!cron.validate(config.reportCron))
     throw new Error(`REPORT_CRON invalido: ${config.reportCron}`);
+  if (!cron.validate(config.backupCron))
+    throw new Error(`BACKUP_CRON invalido: ${config.backupCron}`);
 
   const tzOpt = config.tz ? { timezone: config.tz } : undefined;
 
@@ -46,8 +49,21 @@ export function startScheduler(): void {
     tzOpt
   );
 
+  cron.schedule(
+    config.backupCron,
+    async () => {
+      log.info("⏰ Cron: copia de seguridad diaria de la BD.");
+      await runBackup(); // nunca lanza
+    },
+    tzOpt
+  );
+
+  // Al arrancar, asegura una copia del día (idempotente): si la PC estuvo
+  // apagada a la hora del cron, igual queda un respaldo reciente.
+  backupIfMissingToday().catch(() => {});
+
   log.info(
-    `Scheduler activo. Snapshot: "${config.snapshotCron}" | Reporte: "${config.reportCron}"` +
+    `Scheduler activo. Snapshot: "${config.snapshotCron}" | Reporte: "${config.reportCron}" | Backup: "${config.backupCron}" (keep ${config.backupKeep})` +
       (config.tz ? ` | TZ=${config.tz}` : "")
   );
 }

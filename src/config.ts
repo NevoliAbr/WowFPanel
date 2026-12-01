@@ -86,6 +86,10 @@ export const config = {
 
   snapshotCron: optional("SNAPSHOT_CRON", "0 * * * *"),
   reportCron: optional("REPORT_CRON", "5 0 * * *"),
+  // Copia de seguridad diaria de la BD (backup online de SQLite → ./data/backups).
+  // Por defecto 03:30 (hora local del contenedor). BACKUP_KEEP = cuántas conservar.
+  backupCron: optional("BACKUP_CRON", "30 3 * * *"),
+  backupKeep: Number(optional("BACKUP_KEEP", "14")),
   snapshotOnStart: optional("SNAPSHOT_ON_START", "true") === "true",
   // Maximo de nombres de item a resolver por snapshot (evita bloquear mucho la 1a vez).
   itemLookupsPerSnapshot: Number(optional("ITEM_LOOKUPS_PER_SNAPSHOT", "1500")),
