@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import { config } from "./config.js";
+import { cleanSaleName } from "./sanitize.js";
 import { log } from "./logger.js";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -730,19 +731,7 @@ export interface MySaleInput {
 
 const normName = (s: string) =>
   s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
-
-// Limpia los restos que deja el OCR en el nombre del ítem al registrar una venta:
-// la cola "Cantidad recibida…", el prefijo corto del icono ("AB Paño", "w Barra",
-// "7 Modulador") y un número suelto al final. Así el nombre empareja con item_id
-// aunque el cliente no lo haya limpiado. Defensa en servidor del bug del OCR.
-export function cleanSaleName(raw: string): string {
-  const orig = (raw || "").trim();
-  let s = orig.split(/\s*(?:cantidad|recibida)/i)[0];
-  s = s.replace(/[^0-9A-Za-zÁÉÍÓÚáéíóúÑñ'\s-]/g, " ").replace(/\s+/g, " ").trim();
-  s = s.replace(/^[0-9A-Za-zÁÉÍÓÚáéíóúÑñ]{1,3}\s+(?=[A-Za-zÁÉÍÓÚáéíóúÑñ]{4,})/, "");
-  s = s.replace(/[\s-]*\b\d+\s*$/, "").trim();
-  return s || orig;
-}
+// cleanSaleName vive en ./sanitize.ts (lógica pura, con tests).
 
 export function findItemIdByName(name: string): number | null {
   const target = normName(name);

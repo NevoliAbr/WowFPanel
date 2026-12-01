@@ -409,10 +409,11 @@ function buildHtml(date: string, sold: SoldRow[], canWrite: boolean): string {
       // de más a la derecha (61 -> 619); lo quitamos. El oro es libre, no se toca.
       while(p>=100) p=Math.floor(p/10);
       while(c>=100) c=Math.floor(c/10);
-      // Tope de cordura del oro: el OCR a veces pega la cola numérica y crea
-      // importes imposibles (148 oro por un paño). Si sale desorbitado lo dejamos
-      // en 0 para que salte a la vista y lo corrijas en la tabla antes de guardar.
-      if(g>200) g=0;
+      // Tope de cordura del oro: ninguna pila de materiales vale más de 100 oro
+      // (tu meta entera), así que un oro >100 es basura del OCR (p.ej. "148" por
+      // pegar la cola numérica). Lo dejamos en 0 para que salte a la vista y lo
+      // corrijas en la tabla antes de guardar. (El OCR de monedas no es perfecto.)
+      if(g>100) g=0;
       if(name) out.push({ name:name, qty:qty, g:g, p:p, c:c });
     }
     return out;
