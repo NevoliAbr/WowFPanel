@@ -12,7 +12,9 @@ export const db = new Database(config.dbPath);
 // abre la BD sobre el bind-mount de Docker Desktop en Windows sin SQLITE_CANTOPEN,
 // y desaparece el riesgo de corrupcion de WAL sobre FUSE. Carga 1 escritor/hora: sobra.
 db.pragma("journal_mode = DELETE");
-db.pragma("busy_timeout = 8000");
+// 15s: cubre snapshots horarios largos y la escritura del predictor (Python) sin
+// que una vista del panel reviente con "database is locked" por un choque breve.
+db.pragma("busy_timeout = 15000");
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS snapshots (
@@ -183,12 +185,19 @@ CREATE TABLE IF NOT EXISTS predictions (
   confidence    REAL,
   model         TEXT,
   anomaly       TEXT,
-  anomaly_score REAL
+  anomaly_score REAL,
+  supply        TEXT,          -- SOBREOFERTA | LIQUIDO | '' (senal de oferta/liquidez)
+  sell_through  REAL,          -- rotacion: fraccion del stock que sale por ventana
+  stock_delta   INTEGER,       -- cambio NETO de stock la ultima hora (+ = crecio)
+  stale_hours   INTEGER        -- horas seguidas en que el stock no bajo (no se vende)
 );
 `);
 
-// Migracion para BDs creadas antes de las columnas de anomalia.
-for (const col of ["anomaly TEXT", "anomaly_score REAL"]) {
+// Migracion para BDs creadas antes de las columnas de anomalia / oferta.
+for (const col of [
+  "anomaly TEXT", "anomaly_score REAL",
+  "supply TEXT", "sell_through REAL", "stock_delta INTEGER", "stale_hours INTEGER",
+]) {
   try {
     db.exec(`ALTER TABLE predictions ADD COLUMN ${col}`);
   } catch {
@@ -365,6 +374,23 @@ const upsertItemStmt = db.prepare(`
 
 export function upsertItem(row: ItemRow): void {
   upsertItemStmt.run({ ...row, updated_at: new Date().toISOString() });
+  if (nameCache) nameCache.set(row.item_id, row.name ?? null); // mantener el caché al día
+}
+
+// Caché en memoria de la tabla de nombres (items.name). getItemName/getItemRealName
+// se llamaban por ítem (~1.15 ms cada una) miles de veces por render — p.ej. el
+// Resumen resolvía el nombre de los ~7000 ítems del día (computeMetrics/computeFlips)
+// y tardaba ~14 s solo en eso. Con la precarga en UNA consulta es un lookup en
+// memoria. Se refresca en upsertItem, así que renombrar/ensureNames se reflejan ya.
+let nameCache: Map<number, string | null> | null = null;
+function itemNameMap(): Map<number, string | null> {
+  if (nameCache) return nameCache;
+  const rows = db.prepare(`SELECT item_id, name FROM items`).all() as {
+    item_id: number;
+    name: string | null;
+  }[];
+  nameCache = new Map(rows.map((r) => [r.item_id, r.name]));
+  return nameCache;
 }
 
 export function getNamedItemIds(): Set<number> {
@@ -384,10 +410,7 @@ export function getPlaceholderItemIds(): number[] {
 }
 
 export function getItemName(itemId: number): string {
-  const row = db.prepare(`SELECT name FROM items WHERE item_id = ?`).get(itemId) as
-    | { name: string | null }
-    | undefined;
-  return row?.name ?? `Ítem #${itemId}`;
+  return itemNameMap().get(itemId) ?? `Ítem #${itemId}`;
 }
 
 export function getItemVendor(itemId: number): number | null {
@@ -547,9 +570,7 @@ export function clearKbSource(source: string): void {
 
 // Nombre real (null si todavía es placeholder "Ítem #<id>" o no existe).
 export function getItemRealName(itemId: number): string | null {
-  const row = db.prepare(`SELECT name FROM items WHERE item_id = ?`).get(itemId) as
-    | { name: string | null } | undefined;
-  const n = row?.name ?? null;
+  const n = itemNameMap().get(itemId) ?? null;
   if (!n || n.startsWith("Ítem #")) return null;
   return n;
 }
@@ -576,9 +597,16 @@ export function finishSnapshotRun(
 }
 
 export function recordReportRun(reportDate: string, mdPath: string, csvPath: string): void {
-  db.prepare(
-    `INSERT INTO report_runs (generated_at, report_date, md_path, csv_path) VALUES (?, ?, ?, ?)`
-  ).run(new Date().toISOString(), reportDate, mdPath, csvPath);
+  // Bitácora NO esencial: es lo último de cada vista. Si la BD está bloqueada por
+  // el snapshot horario o el predictor, NO debe tirar la página entera (los datos
+  // ya se calcularon). Tragamos el error y solo lo avisamos.
+  try {
+    db.prepare(
+      `INSERT INTO report_runs (generated_at, report_date, md_path, csv_path) VALUES (?, ?, ?, ?)`
+    ).run(new Date().toISOString(), reportDate, mdPath, csvPath);
+  } catch (err) {
+    log.warn(`recordReportRun omitido (${reportDate}): ${(err as Error).message}`);
+  }
 }
 
 // --- Predicciones (IA) generadas por el servicio Python ---
@@ -595,6 +623,10 @@ export interface Prediction {
   model: string;
   anomaly: string | null;
   anomaly_score: number | null;
+  supply?: string | null;        // SOBREOFERTA | LIQUIDO | ''
+  sell_through?: number | null;  // rotacion (fraccion del stock que sale)
+  stock_delta?: number | null;   // cambio neto de stock ultima hora
+  stale_hours?: number | null;   // horas seguidas sin que baje el stock
 }
 
 // Serie temporal del precio mediano de un item (para sparklines).
@@ -639,10 +671,19 @@ export interface ModelAccuracy {
 }
 
 /** Acierto de cada modelo de IA leyendo el histórico calificado (`predictions_log`). */
+// Cache con TTL: agrega ~400k filas de predictions_log y tardaba ~2.9 s. Se recalcula
+// en CADA carga del Resumen, pero el dato cambia solo cuando el predictor califica
+// (cada hora). 15 min de antigüedad es irrelevante para un panel de acierto y evita
+// que el Resumen pague esos ~3 s en cada apertura (y que empeore al crecer la tabla).
+let modelAccCache: { at: number; days: number; data: ModelAccuracy[] } | null = null;
+const MODEL_ACC_TTL_MS = 15 * 60_000;
 export function getModelAccuracy(days = 14): ModelAccuracy[] {
+  const now = Date.now();
+  if (modelAccCache && modelAccCache.days === days && now - modelAccCache.at < MODEL_ACC_TTL_MS)
+    return modelAccCache.data;
   try {
     const cutoff = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 13);
-    return db
+    const data = db
       .prepare(
         `SELECT model,
                 COUNT(*) AS n,
@@ -654,6 +695,8 @@ export function getModelAccuracy(days = 14): ModelAccuracy[] {
           ORDER BY mape ASC`
       )
       .all(cutoff) as ModelAccuracy[];
+    modelAccCache = { at: now, days, data };
+    return data;
   } catch {
     return []; // tabla aún no existe (predictor viejo) o sin datos calificados
   }

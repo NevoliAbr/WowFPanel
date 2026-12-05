@@ -476,7 +476,17 @@ function actionClass(a: string): string {
   if (a.startsWith("COMPRAR")) return "a-buy";
   if (a.startsWith("VENDER")) return "a-sell";
   if (a.startsWith("ESPERAR")) return "a-wait";
+  if (a.startsWith("SOBREOFERTA")) return "a-glut";
   return "a-hold";
+}
+// Tooltip con el detalle de oferta/liquidez (solo si el predictor lo calculó).
+function supplyTitle(p: Prediction): string {
+  if (p.sell_through == null && p.stock_delta == null) return "";
+  const rot = p.sell_through != null ? `${(p.sell_through * 100).toFixed(0)}%` : "—";
+  const delta = p.stock_delta != null ? (p.stock_delta >= 0 ? `+${p.stock_delta}` : `${p.stock_delta}`) : "—";
+  const stale = p.stale_hours != null ? `${p.stale_hours} h` : "—";
+  const tag = p.supply ? `${p.supply} · ` : "";
+  return ` title="${tag}rotación ${rot} · stock última hora ${delta} · sin bajar ${stale}"`;
 }
 function trendHtml(pct: number): string {
   const cls = pct > 3 ? "t-up" : pct < -3 ? "t-down" : "t-flat";
@@ -527,7 +537,7 @@ function buildHtml(
       <td>${copperToHtml(p.last_median)}</td>
       <td class="sug">${copperToHtml(p.pred_median)}</td>
       <td>${trendHtml(p.trend_pct_day)}</td>
-      <td><span class="action ${actionClass(p.action)}">${escapeHtml(p.action)}</span></td>
+      <td><span class="action ${actionClass(p.action)}"${supplyTitle(p)}>${escapeHtml(p.action)}</span></td>
       <td class="num">${(p.confidence * 100).toFixed(0)}%</td>
       <td class="muted">${p.n_points} pts · ${escapeHtml(p.model)}</td>
     </tr>`
@@ -723,6 +733,7 @@ function buildHtml(
   .a-sell{background:rgba(224,108,84,.18); color:var(--red)}
   .a-wait{background:rgba(244,196,48,.18); color:var(--gold)}
   .a-hold{background:rgba(255,255,255,.07); color:var(--muted)}
+  .a-glut{background:rgba(224,108,84,.14); color:#e8a37a; border:1px solid rgba(224,108,84,.4)}
   .t-up{color:var(--green); font-weight:700}
   .t-down{color:var(--red); font-weight:700}
   .t-flat{color:var(--muted)}
@@ -829,7 +840,7 @@ function buildHtml(
       </tr></thead>
       <tbody>${predRows}</tbody>
     </table></div>
-    <div class="note">La IA aprende del historial: con pocos datos marca casi todo "ESTABLE / confianza baja" y acierta más cada día. Acción: <b class="a-buy action">COMPRAR</b> = por debajo de su valor; <b class="a-sell action">VENDER</b> = va a bajar; <b class="a-wait action">ESPERAR</b> = va a subir.</div>
+    <div class="note">La IA aprende del historial: con pocos datos marca casi todo "ESTABLE / confianza baja" y acierta más cada día. Acción: <b class="a-buy action">COMPRAR</b> = por debajo de su valor; <b class="a-sell action">VENDER</b> = va a bajar; <b class="a-wait action">ESPERAR</b> = va a subir; <b class="a-glut action">SOBREOFERTA</b> = el stock crece y casi nada se vende (aunque el precio parezca bueno, no se mueve).</div>
   </section>
 
   <section>

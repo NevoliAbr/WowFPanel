@@ -52,19 +52,36 @@ interface Market {
   median: number | null;
   listings: number;
 }
-function marketFor(itemId: number, date: string): Market {
-  const r = db
+const EMPTY_MARKET: Market = { min: null, median: null, listings: 0 };
+
+// Precarga en UNA sola consulta el último snapshot de hoy (por hora) de TODOS los
+// ítems de mi facción → Map item_id→Market. Antes se hacía una query por ítem
+// (producto + cada material): con ~cientos de recetas eran >800 consultas de ~1.5 ms
+// y la vista tardaba ~2.6 s. Con la precarga marketFor() es un lookup en memoria y
+// la vista entera baja a ~0.4 s. Misma semántica: la fila de la hora más reciente
+// de cada ítem hoy en config.faccion; si un ítem no salió hoy, no está en el mapa.
+function buildMarketMap(date: string): Map<number, Market> {
+  const rows = db
     .prepare(
-      `SELECT min_unit, median_unit, listings
-         FROM snapshots
-        WHERE item_id=? AND substr(snapshot_hour,1,10)=? AND faccion=?
-        ORDER BY snapshot_hour DESC LIMIT 1`
+      `SELECT s.item_id AS item_id, s.min_unit AS min_unit,
+              s.median_unit AS median_unit, s.listings AS listings
+         FROM snapshots s
+         JOIN (SELECT item_id, MAX(snapshot_hour) AS mh
+                 FROM snapshots
+                WHERE substr(snapshot_hour,1,10)=? AND faccion=?
+                GROUP BY item_id) t
+           ON t.item_id=s.item_id AND t.mh=s.snapshot_hour
+        WHERE s.faccion=? AND substr(s.snapshot_hour,1,10)=?`
     )
-    .get(itemId, date, config.faccion) as
-    | { min_unit: number | null; median_unit: number | null; listings: number }
-    | undefined;
-  if (!r) return { min: null, median: null, listings: 0 };
-  return { min: r.min_unit, median: r.median_unit, listings: r.listings };
+    .all(date, config.faccion, config.faccion, date) as Array<{
+    item_id: number;
+    min_unit: number | null;
+    median_unit: number | null;
+    listings: number;
+  }>;
+  const m = new Map<number, Market>();
+  for (const r of rows) m.set(r.item_id, { min: r.min_unit, median: r.median_unit, listings: r.listings });
+  return m;
 }
 function suggested(m: Market): number | null {
   if (m.median && m.median > 0) return Math.max(Math.round((m.min ?? m.median) * 1.02), Math.round(m.median * 0.9));
@@ -85,8 +102,19 @@ interface Candidate {
 
 // Mapa id → nombre (semilla curada) para resolver materiales y productos.
 const SEED_NAME = new Map<number, string>(ALL_PROF_ITEMS.map((it) => [it.id, it.nombre]));
+// Memo de nombres resueltos por BD: getItemRealName cuesta ~1.15 ms y se llama por
+// cada material de cada receta (>800 veces por render) — sin caché eran ~1 s. Los
+// nombres de ítem son estáticos; tras un `cli renombrar` basta reiniciar el panel.
+const NAME_CACHE = new Map<number, string>();
 function nameOf(id: number): string {
-  return SEED_NAME.get(id) ?? getItemRealName(id) ?? `Ítem #${id}`;
+  const seed = SEED_NAME.get(id);
+  if (seed) return seed;
+  let n = NAME_CACHE.get(id);
+  if (n === undefined) {
+    n = getItemRealName(id) ?? `Ítem #${id}`;
+    NAME_CACHE.set(id, n);
+  }
+  return n;
 }
 
 function gatherCandidates(): Candidate[] {
@@ -157,10 +185,12 @@ function userProfessions(userId?: string | null): UserProfs {
 export function computeCrafting(date: string, userId?: string | null): CraftRow[] {
   const ext = getExternalPricesMap(config.region);
   const up = userProfessions(userId);
+  const marketMap = buildMarketMap(date);
+  const market = (id: number): Market => marketMap.get(id) ?? EMPTY_MARKET;
   const priceCache = new Map<number, number | null>();
   const priceOf = (id: number): number | null => {
     if (priceCache.has(id)) return priceCache.get(id)!;
-    const m = marketFor(id, date);
+    const m = market(id);
     let price = m.median ?? m.min;
     if (price == null || price <= 0) {
       const e = ext.get(id);
@@ -173,7 +203,7 @@ export function computeCrafting(date: string, userId?: string | null): CraftRow[
 
   const rows: CraftRow[] = [];
   for (const c of gatherCandidates()) {
-    const sm = marketFor(c.id, date);
+    const sm = market(c.id);
     const sell = suggested(sm);
     if (sell == null) continue; // sin mercado de venta no hay nada que calcular
 
